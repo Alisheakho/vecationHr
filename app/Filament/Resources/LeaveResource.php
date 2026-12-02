@@ -9,11 +9,13 @@ use App\Filament\Resources\LeaveResource\Pages;
 use App\Models\Employee;
 use App\Models\Leave;
 use App\Services\ExcelExportService;
+use App\Services\LeaveRulesEngine;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
 class LeaveResource extends Resource
@@ -30,6 +32,11 @@ class LeaveResource extends Resource
 
     protected static ?int $navigationSort = 1;
 
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()->with(['employee']);
+    }
+
     public static function form(Form $form): Form
     {
         return $form->schema([
@@ -38,10 +45,23 @@ class LeaveResource extends Resource
                 ->schema([
                     Forms\Components\Select::make('employee_id')
                         ->label('الموظف (بالاسم أو الرقم الذاتي)')
-                        ->relationship('employee', 'name')
+                        ->relationship('employee', 'name', modifyQueryUsing: fn (Builder $query) => $query->with('leaveBalances'))
                         ->getOptionLabelFromRecordUsing(fn (Employee $record) => "{$record->name} - الرقم الذاتي: {$record->self_number} (المتبقي: {$record->available_annual_balance} يوم)")
                         ->searchable(['name', 'self_number'])
                         ->preload()
+                        ->live()
+                        ->helperText(function (Forms\Get $get): ?string {
+                            $empId = $get('employee_id');
+                            if (! $empId) {
+                                return null;
+                            }
+                            $emp = Employee::with('leaveBalances')->find($empId);
+                            if (! $emp) {
+                                return null;
+                            }
+
+                            return "الرصيد السنوي المتاح: {$emp->available_annual_balance} يوم | الرصيد التعويضي: {$emp->compensatory_balance} يوم";
+                        })
                         ->required(),
                     Forms\Components\Select::make('leave_type')
                         ->label('نوع الإجازة')
@@ -166,7 +186,8 @@ class LeaveResource extends Resource
                     ->label('أمر إجازة')
                     ->icon('heroicon-o-printer')
                     ->url(fn (Leave $record) => route('print.leave-order', $record), shouldOpenInNewTab: true),
-                Tables\Actions\DeleteAction::make(),
+                Tables\Actions\DeleteAction::make()
+                    ->before(fn (Leave $record) => app(LeaveRulesEngine::class)->restoreBalanceSideEffects($record)),
             ])
             ->bulkActions([
                 Tables\Actions\BulkAction::make('bulkExport')

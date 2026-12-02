@@ -198,7 +198,14 @@ class LeaveRulesEngineTest extends TestCase
         $secondHajj = $this->engine->evaluate($emp->fresh(), LeaveType::Hajj, Carbon::parse('2027-06-01'), 30, 'مكة');
         $this->assertFalse($secondHajj->eligible);
 
-        // Medical > 150 days triggers status review, and Emergency does not conflict with Medical
+        // Medical > 150 days triggers status review, and Emergency does not conflict with Medical (when balance is available)
+        EmployeeLeaveBalance::create([
+            'employee_id' => $emp->id,
+            'year' => 2026,
+            'allocated_days' => 10,
+            'used_days' => 0,
+            'expires_at' => Carbon::create(2031, 12, 31),
+        ]);
         $this->engine->grant($emp, LeaveType::Medical, Carbon::parse('2026-08-01'), 155, 'دمشق', medicalCommitteeRef: 'MED-1');
         $this->assertTrue($emp->fresh()->needs_status_review);
 
@@ -227,5 +234,35 @@ class LeaveRulesEngineTest extends TestCase
         $truncated = $this->engine->evaluate($emp, LeaveType::Annual, Carbon::parse('2026-12-28'), 10, 'دمشق', yearEndAction: YearEndAction::Truncate);
         $this->assertTrue($truncated->eligible);
         $this->assertSame('2026-12-31', $truncated->endDate->toDateString());
+    }
+
+    public function test_emergency_leave_requires_and_deducts_from_annual_balance_and_restores_on_delete(): void
+    {
+        $emp = $this->makeEmployee($this->soldierRank, '5099');
+        EmployeeLeaveBalance::create([
+            'employee_id' => $emp->id,
+            'year' => 2026,
+            'allocated_days' => 20,
+            'used_days' => 0,
+            'expires_at' => Carbon::create(2031, 12, 31),
+        ]);
+
+        // Requesting more than available balance (25 > 20) must be rejected
+        $tooLong = $this->engine->evaluate($emp, LeaveType::Emergency, Carbon::parse('2026-06-01'), 25, 'دمشق');
+        $this->assertFalse($tooLong->eligible);
+        $this->assertNotEmpty($tooLong->rejectionReasons);
+
+        // Requesting within balance (5 <= 20) succeeds and deducts 5 days
+        $leave = $this->engine->grant($emp, LeaveType::Emergency, Carbon::parse('2026-06-01'), 5, 'دمشق');
+        $this->assertSame(15, $this->engine->getAvailableAnnualBalance($emp->fresh(), Carbon::parse('2026-06-01')));
+        $this->assertSame(15, $emp->fresh()->available_annual_balance);
+
+        // Requesting remaining 16 (> 15) must be rejected
+        $exceedsRemaining = $this->engine->evaluate($emp->fresh(), LeaveType::Emergency, Carbon::parse('2026-07-01'), 16, 'دمشق');
+        $this->assertFalse($exceedsRemaining->eligible);
+
+        // Restoring balance when leave is deleted returns available balance to 20
+        $this->engine->restoreBalanceSideEffects($leave);
+        $this->assertSame(20, $emp->fresh()->available_annual_balance);
     }
 }

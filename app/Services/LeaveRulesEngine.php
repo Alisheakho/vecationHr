@@ -96,6 +96,7 @@ class LeaveRulesEngine
 
         switch ($leaveType) {
             case LeaveType::Annual:
+            case LeaveType::Emergency:
                 if ($crossesYearEnd && $yearEndAction === YearEndAction::DeductNextYear) {
                     $dec31 = Carbon::create($startDate->year, 12, 31);
                     $thisYearDays = $this->calculateDatesUntil($leaveType, $startDate->copy(), $dec31)['countedDays'];
@@ -245,10 +246,6 @@ class LeaveRulesEngine
                     $reasons[] = "تجاوز السقف الأقصى للإجازة طويلة الأمد (365 يوماً طوال فترة الخدمة). المتبقي: {$remaining} يوم.";
                 }
                 break;
-
-            case LeaveType::Emergency:
-                // متاحة مع مراعاة عدم قطع الإجازة الصحية (تم التحقق أعلاه)
-                break;
         }
 
         return new LeaveEligibilityResult(
@@ -343,7 +340,7 @@ class LeaveRulesEngine
 
     protected function applyBalanceSideEffects(Employee $employee, LeaveEligibilityResult $result): void
     {
-        if ($result->leaveType === LeaveType::Annual && ! empty($result->deductionBreakdown)) {
+        if ($result->leaveType->deductsFromAnnualBalance() && ! empty($result->deductionBreakdown)) {
             foreach ($result->deductionBreakdown as $item) {
                 $year = (int) $item['year'];
                 $days = (int) $item['days'];
@@ -378,6 +375,62 @@ class LeaveRulesEngine
                 'status_review_note' => 'تجاوز مجموع الإجازات المرضية من إدارة الخدمات الطبية 150 يوماً.',
             ]);
         }
+    }
+
+    /**
+     * استرجاع الأرصدة المخصومة عند حذف أو إلغاء إجازة معتمدة.
+     */
+    public function restoreBalanceSideEffects(Leave $leave): void
+    {
+        if ($leave->status !== LeaveStatus::Approved) {
+            return;
+        }
+
+        $employee = $leave->employee;
+        if (! $employee) {
+            return;
+        }
+
+        DB::transaction(function () use ($leave, $employee) {
+            if ($leave->leave_type->deductsFromAnnualBalance() && ! empty($leave->deduction_breakdown)) {
+                foreach ($leave->deduction_breakdown as $item) {
+                    $year = (int) ($item['year'] ?? 0);
+                    $days = (int) ($item['days'] ?? 0);
+                    if ($year <= 0 || $days <= 0) {
+                        continue;
+                    }
+
+                    $balance = EmployeeLeaveBalance::where('employee_id', $employee->id)
+                        ->where('year', $year)
+                        ->first();
+                    if ($balance) {
+                        $balance->update(['used_days' => max(0, $balance->used_days - $days)]);
+                    }
+                }
+            }
+
+            if ($leave->leave_type === LeaveType::Compensatory) {
+                $employee->increment('compensatory_balance', (float) $leave->counted_days);
+            }
+
+            if ($leave->leave_type === LeaveType::LongTerm) {
+                $employee->update([
+                    'long_term_used_days' => max(0, $employee->long_term_used_days - (int) $leave->counted_days),
+                ]);
+            }
+
+            if ($leave->leave_type === LeaveType::Hajj) {
+                $hasOtherHajj = Leave::query()
+                    ->where('employee_id', $employee->id)
+                    ->where('id', '!=', $leave->id)
+                    ->where('leave_type', LeaveType::Hajj)
+                    ->where('status', LeaveStatus::Approved)
+                    ->exists();
+                if (! $hasOtherHajj) {
+                    $employee->update(['has_used_hajj_leave' => false]);
+                }
+            }
+        });
     }
 
     public function getAvailableAnnualBalance(Employee $employee, Carbon $asOfDate): int

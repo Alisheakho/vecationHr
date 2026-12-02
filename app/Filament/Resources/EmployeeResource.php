@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\Enums\LeaveStatus;
 use App\Enums\WorkNature;
 use App\Filament\Resources\EmployeeResource\Pages;
 use App\Filament\Resources\EmployeeResource\RelationManagers;
@@ -14,6 +15,7 @@ use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
 class EmployeeResource extends Resource
@@ -29,6 +31,15 @@ class EmployeeResource extends Resource
     protected static ?string $pluralModelLabel = 'الموظفون';
 
     protected static ?int $navigationSort = 1;
+
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()
+            ->with(['branch', 'rank', 'latestLeave', 'leaveBalances'])
+            ->withCount([
+                'leaves as approved_leaves_count' => fn (Builder $query) => $query->where('status', LeaveStatus::Approved),
+            ]);
+    }
 
     public static function form(Form $form): Form
     {

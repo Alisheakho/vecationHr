@@ -185,19 +185,32 @@ class LeaveEligibilityTester extends Page implements HasForms
             ? YearEndAction::from($state['year_end_action'])
             : null;
 
-        $leave = app(LeaveRulesEngine::class)->grant(
-            employee: $employee,
-            leaveType: $leaveType,
-            startDate: Carbon::parse($state['start_date']),
-            requestedDays: (int) $state['requested_days'],
-            restLocation: (string) $state['rest_location'],
-            ministerApproved: (bool) ($state['minister_approved'] ?? false),
-            commanderApproved: (bool) ($state['commander_approved'] ?? false),
-            wifeNumber: isset($state['wife_number']) ? (int) $state['wife_number'] : null,
-            yearEndAction: $yearEndAction,
-            medicalCommitteeRef: $state['medical_committee_ref'] ?? null,
-            approvedBy: auth()->id(),
-        );
+        try {
+            $leave = app(LeaveRulesEngine::class)->grant(
+                employee: $employee,
+                leaveType: $leaveType,
+                startDate: Carbon::parse($state['start_date']),
+                requestedDays: (int) $state['requested_days'],
+                restLocation: (string) $state['rest_location'],
+                ministerApproved: (bool) ($state['minister_approved'] ?? false),
+                commanderApproved: (bool) ($state['commander_approved'] ?? false),
+                wifeNumber: isset($state['wife_number']) ? (int) $state['wife_number'] : null,
+                yearEndAction: $yearEndAction,
+                medicalCommitteeRef: $state['medical_committee_ref'] ?? null,
+                approvedBy: auth()->id(),
+            );
+        } catch (\InvalidArgumentException $e) {
+            Notification::make()
+                ->title('تعذر منح الإجازة')
+                ->body($e->getMessage())
+                ->danger()
+                ->persistent()
+                ->send();
+
+            $this->testEligibility();
+
+            return;
+        }
 
         Notification::make()
             ->title('تم اعتماد ومنح الإجازة بنجاح')

@@ -91,6 +91,12 @@ class Employee extends Model
     {
         $today = Carbon::today();
 
+        if ($this->relationLoaded('leaveBalances')) {
+            return (int) $this->leaveBalances
+                ->filter(fn (EmployeeLeaveBalance $b) => $b->expires_at && $b->expires_at->copy()->startOfDay()->gte($today))
+                ->sum(fn (EmployeeLeaveBalance $b) => max(0, $b->allocated_days - $b->used_days));
+        }
+
         return (int) $this->leaveBalances()
             ->whereDate('expires_at', '>=', $today)
             ->get()
@@ -102,6 +108,16 @@ class Employee extends Model
      */
     public function getTakenLeavesCountAttribute(): int
     {
+        if (array_key_exists('approved_leaves_count', $this->attributes)) {
+            return (int) $this->attributes['approved_leaves_count'];
+        }
+
+        if ($this->relationLoaded('leaves')) {
+            return $this->leaves
+                ->where('status', LeaveStatus::Approved)
+                ->count();
+        }
+
         return $this->leaves()
             ->where('status', LeaveStatus::Approved)
             ->count();

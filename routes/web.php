@@ -3,7 +3,7 @@
 use App\Http\Controllers\PrintController;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', fn () => redirect('/admin'));
+Route::redirect('/', '/admin');
 
 Route::middleware('auth')->prefix('print')->name('print.')->group(function () {
     Route::get('/employees', [PrintController::class, 'employees'])->name('employees');

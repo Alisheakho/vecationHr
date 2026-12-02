@@ -64,6 +64,6 @@ enum LeaveType: string implements HasLabel, HasColor
      */
     public function deductsFromAnnualBalance(): bool
     {
-        return $this === self::Annual;
+        return in_array($this, [self::Annual, self::Emergency], true);
     }
 }
